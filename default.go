@@ -3,19 +3,29 @@ package wlog
 import (
 	"encoding/json"
 	"fmt"
+
+	"github.com/webitel/webitel-go-kit/pkg/logging/redact"
 )
 
 // defaultLog manually encodes the log to STDOUT, providing a basic, default logging implementation
 // before wlog is fully configured.
 func defaultLog(level, msg string, fields ...Field) {
+	scope := &redact.Scope{}
+	masked := make([]Field, len(fields))
+	for i, f := range fields {
+		f.String = maskText(scope, f.Key, f.String)
+		f.Interface = scope.Attr(f.Key, f.Interface)
+		masked[i] = f
+	}
+
 	log := struct {
 		Level   string  `json:"level"`
 		Message string  `json:"msg"`
 		Fields  []Field `json:"fields,omitempty"`
 	}{
 		level,
-		msg,
-		fields,
+		scope.Text(msg),
+		masked,
 	}
 
 	if b, err := json.Marshal(log); err != nil {

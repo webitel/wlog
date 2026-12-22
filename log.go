@@ -1,6 +1,7 @@
 package wlog
 
 import (
+	"github.com/webitel/webitel-go-kit/pkg/logging/redact"
 	"go.opentelemetry.io/contrib/bridges/otelzap"
 	"go.uber.org/zap"
 	"go.uber.org/zap/zapcore"
@@ -52,6 +53,7 @@ type Logger struct {
 	zap          *zap.Logger
 	consoleLevel zap.AtomicLevel
 	fileLevel    zap.AtomicLevel
+	scope        *redact.Scope
 }
 
 func getZapLevel(level string) zapcore.Level {
@@ -90,6 +92,7 @@ func NewLogger(config *LoggerConfiguration) *Logger {
 	logger := &Logger{
 		consoleLevel: zap.NewAtomicLevelAt(getZapLevel(config.ConsoleLevel)),
 		fileLevel:    zap.NewAtomicLevelAt(getZapLevel(config.FileLevel)),
+		scope:        &redact.Scope{},
 	}
 
 	if config.EnableConsole {
@@ -115,7 +118,7 @@ func NewLogger(config *LoggerConfiguration) *Logger {
 
 	combinedCore := zapcore.NewTee(cores...)
 
-	logger.zap = zap.New(combinedCore,
+	logger.zap = zap.New(&maskCore{Core: combinedCore, scope: logger.scope},
 		zap.AddCallerSkip(1),
 		zap.AddCaller(),
 	)
@@ -134,8 +137,22 @@ func (l *Logger) SetConsoleLevel(level string) {
 
 func (l *Logger) With(fields ...Field) *Logger {
 	newlogger := *l
-	newlogger.zap = newlogger.zap.With(fields...)
+	newlogger.scope = l.scope.Child()
+	newlogger.zap = newlogger.zap.WithOptions(zap.WrapCore(func(core zapcore.Core) zapcore.Core {
+		return &maskCore{Core: core.(*maskCore).Core, scope: newlogger.scope}
+	})).With(fields...)
 	return &newlogger
+}
+
+// Hide masks value in the records of this logger and of the loggers made from it by With.
+// It reports false when the value is too short to hide.
+func (l *Logger) Hide(c redact.Class, value string) bool {
+	return l.scope.Hide(c, value)
+}
+
+// Hides reports whether text holds a value hidden in this logger or its parents.
+func (l *Logger) Hides(text string) bool {
+	return l.scope.Hides(text)
 }
 
 func (l *Logger) StdLog(fields ...Field) *log.Logger {
